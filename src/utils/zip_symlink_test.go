@@ -304,6 +304,71 @@ func TestUnzipDirectorySymlinkRejectsOtherTypes(t *testing.T) {
 	}
 }
 
+func TestZipDirectorySkipsOneBadSymlink(t *testing.T) {
+	source := filepath.Join(t.TempDir(), "payload")
+	if err := os.MkdirAll(filepath.Join(source, "sub"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(source, "real.txt"), []byte("real"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, target := range map[string]string{
+		"abs.txt":        "/etc/hosts",
+		"sub/link.txt":   "../real.txt",
+		"sub/escape.txt": "../../../../etc/passwd",
+	} {
+		if err := os.Symlink(target, filepath.Join(source, filepath.FromSlash(name))); err != nil {
+			t.Skipf("symlink privileges unavailable: %v", err)
+		}
+	}
+	archivePath := filepath.Join(t.TempDir(), "payload.zip")
+	warnings, err := captureSymlinkWarnings(t, func() error {
+		return ZipDirectory(archivePath, source, nil, nil)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(warnings, "Warning: skipping symlink") != 2 || !strings.Contains(warnings, strconv.Quote("/etc/hosts")) || !strings.Contains(warnings, strconv.Quote("../../../../etc/passwd")) {
+		t.Fatalf("warnings: %s", warnings)
+	}
+	archive, err := zip.OpenReader(archivePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer archive.Close()
+	members := map[string]string{}
+	for _, file := range archive.File {
+		name := strings.TrimPrefix(file.Name, "payload/")
+		if name == "abs.txt" || name == "sub/escape.txt" {
+			t.Fatalf("omitted link in archive: %q", file.Name)
+		}
+		if file.Mode().Type() == os.ModeSymlink {
+			target, err := readZipSymlink(context.Background(), file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			members[name] = target
+		}
+	}
+	if members["sub/link.txt"] != "../real.txt" {
+		t.Fatalf("stored links: %+v", members)
+	}
+	destination := t.TempDir()
+	if err = UnzipDirectoryWithLimit(destination, archivePath, 1<<20); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.Readlink(filepath.Join(destination, "payload", "sub", "link.txt"))
+	if err != nil || got != "../real.txt" {
+		t.Fatalf("link = %q, %v", got, err)
+	}
+	if _, err = os.Lstat(filepath.Join(destination, "payload", "sub", "escape.txt")); !os.IsNotExist(err) {
+		t.Fatal("escaping link was created", err)
+	}
+	if _, err = os.Lstat(filepath.Join(destination, "payload", "abs.txt")); !os.IsNotExist(err) {
+		t.Fatal("absolute link was created", err)
+	}
+}
+
 func TestSkippedSymlinkWarningQuotesNames(t *testing.T) {
 	output, err := captureSymlinkWarnings(t, func() error {
 		WarnSkippedSymlink(context.Background(), "link\n\x1b[31m", "/target\r")

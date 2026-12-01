@@ -2,7 +2,6 @@ package croc
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -29,7 +28,7 @@ func prepareSendSymlinks(ctx context.Context, files []FileInfo) ([]FileInfo, int
 				return nil, skipped, fmt.Errorf("read symlink %q: %w", name, err)
 			}
 			if _, err = receivefs.NormalizeSymlinkTarget(file.FolderRemote, target); err != nil {
-				if !errors.Is(err, receivefs.ErrAbsoluteSymlinkTarget) {
+				if !receivefs.SymlinkTargetSkippable(target, err) {
 					return nil, skipped, fmt.Errorf("symlink %q: %w", name, err)
 				}
 				utils.WarnSkippedSymlink(ctx, name, target)

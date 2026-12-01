@@ -25,12 +25,12 @@ func symlinkWarningOutput(ctx context.Context) io.Writer {
 // WarnSkippedSymlink reports an intentional omission even when progress is quiet.
 // Quoting keeps untrusted names from inserting terminal controls or extra lines.
 func WarnSkippedSymlink(ctx context.Context, name, target string) {
-	fmt.Fprintf(symlinkWarningOutput(ctx), "Warning: skipping symlink %q -> %q: absolute targets are unsupported\n", name, target)
+	fmt.Fprintf(symlinkWarningOutput(ctx), "Warning: skipping symlink %q -> %q: target cannot be transferred safely\n", name, target)
 }
 
 // ReportSkippedSymlinks keeps omissions separate from transferred-file totals.
 func ReportSkippedSymlinks(ctx context.Context, count int) {
 	if count > 0 {
-		fmt.Fprintf(symlinkWarningOutput(ctx), "Skipped %d symlink(s) with absolute targets.\n", count)
+		fmt.Fprintf(symlinkWarningOutput(ctx), "Skipped %d symlink(s).\n", count)
 	}
 }

@@ -922,7 +922,7 @@ func ZipDirectoryWithExactExclusionsContext(ctx context.Context, destination str
 				return fmt.Errorf("read symlink %q: %w", path, err)
 			}
 			if _, err = receivefs.NormalizeSymlinkTarget(filepath.ToSlash(filepath.Dir(zipPath)), target); err != nil {
-				if !errors.Is(err, receivefs.ErrAbsoluteSymlinkTarget) {
+				if !receivefs.SymlinkTargetSkippable(target, err) {
 					return fmt.Errorf("symlink %q: %w", path, err)
 				}
 				WarnSkippedSymlink(ctx, path, target)

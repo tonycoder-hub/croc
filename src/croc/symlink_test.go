@@ -301,3 +301,84 @@ func TestSymlinkQuietClientKeepsWarnings(t *testing.T) {
 		t.Fatalf("quiet mode hid warnings: %q, %v", output, err)
 	}
 }
+
+// One unsafe link must not discard the rest of the tree. Absolute targets and
+// links that would leave the receive directory are omitted; a relative link
+// that stays inside is kept. Drive-relative targets still fail the send.
+func TestSymlinkSendContinuesAfterBadLink(t *testing.T) {
+	directory := t.TempDir()
+	payload := filepath.Join(directory, "payload")
+	if err := os.MkdirAll(filepath.Join(payload, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(payload, "real.txt"), []byte("real"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	links := []struct{ name, target string }{
+		{"abs.txt", "/etc/hosts"},
+		{"sub/link.txt", "../real.txt"},
+		{"sub/escape.txt", "../../../../etc/passwd"},
+	}
+	for _, link := range links {
+		if err := os.Symlink(link.target, filepath.Join(payload, filepath.FromSlash(link.name))); err != nil {
+			t.Skipf("symlink privileges unavailable: %v", err)
+		}
+	}
+	files, _, _, err := GetFilesInfo([]string{payload}, false, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var selected []FileInfo
+	output, err := captureDirectSymlinkWarnings(t, func() error {
+		var skipped int
+		var prepErr error
+		selected, skipped, prepErr = prepareSendSymlinks(context.Background(), files)
+		if prepErr != nil {
+			return prepErr
+		}
+		if skipped != 2 {
+			t.Fatalf("skipped = %d", skipped)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, file := range selected {
+		got[file.Name] = file.Symlink
+	}
+	if len(got) != 2 || got["real.txt"] != "" || got["link.txt"] != "../real.txt" {
+		t.Fatalf("selected = %+v", selected)
+	}
+	if _, ok := got["abs.txt"]; ok {
+		t.Fatal("absolute link was sent")
+	}
+	if _, ok := got["escape.txt"]; ok {
+		t.Fatal("escaping link was sent")
+	}
+	if strings.Count(output, "Warning: skipping symlink") != 2 || !strings.Contains(output, strconv.Quote("/etc/hosts")) || !strings.Contains(output, strconv.Quote("../../../../etc/passwd")) {
+		t.Fatalf("warnings: %q", output)
+	}
+	if _, _, err = validateReceiveMetadata(selected, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	drive := filepath.Join(directory, "drive")
+	if err = os.MkdirAll(drive, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Symlink("C:relative", filepath.Join(drive, "link")); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Lstat(filepath.Join(drive, "link"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = prepareSendSymlinks(context.Background(), []FileInfo{{
+		Name: "link", FolderSource: drive, FolderRemote: "payload", Mode: info.Mode(),
+	}})
+	if err == nil || errors.Is(err, receivefs.ErrAbsoluteSymlinkTarget) {
+		t.Fatalf("drive-relative link skipped or accepted: %v", err)
+	}
+}

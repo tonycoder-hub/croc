@@ -146,6 +146,36 @@ func NormalizeSymlinkTarget(linkDir, target string) (string, error) {
 	return strings.Repeat("../", parents) + clean, nil
 }
 
+// SymlinkTargetSkippable reports whether a sender may omit a link whose
+// NormalizeSymlinkTarget call failed and continue with the rest of the tree.
+// The link is not created. Receivers still reject every failure except
+// ErrAbsoluteSymlinkTarget, and Root.Symlink still refuses the target.
+// Drive-relative targets such as "C:relative" are not skippable.
+func SymlinkTargetSkippable(target string, err error) bool {
+	if err == nil || driveRelativeSymlinkTarget(target) {
+		return false
+	}
+	return errors.Is(err, ErrAbsoluteSymlinkTarget) || errors.Is(err, ErrUnsafePath) || errors.Is(err, ErrSensitivePath)
+}
+
+func driveRelativeSymlinkTarget(target string) bool {
+	rest := strings.ReplaceAll(target, "\\", "/")
+	for {
+		component, tail, found := strings.Cut(rest, "/")
+		if component != "." && component != ".." {
+			break
+		}
+		rest = tail
+		if !found {
+			break
+		}
+	}
+	if strings.HasPrefix(rest, "/") || !hasWindowsVolume(rest) {
+		return false
+	}
+	return len(rest) < 3 || !strings.HasPrefix(rest[2:], "/")
+}
+
 // ForbiddenComponent reports whether a normalized path component names a
 // sensitive receiver-owned directory. Matching uses the same portable Unicode
 // collision key as manifest duplicate detection. Git metadata is allowed so
